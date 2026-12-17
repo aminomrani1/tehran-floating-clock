@@ -1,0 +1,2 @@
+# Only needed to build the single-file Windows .exe (the clock itself uses nothing but the standard library)
+pyinstaller>=6.0

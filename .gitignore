@@ -1,0 +1,16 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+# PyInstaller
+build/
+dist/
+*.spec
+# editors / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+# local settings written by the program (they live in %APPDATA%, but just in case)
+TehranFloatingClock_*
