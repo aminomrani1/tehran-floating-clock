@@ -149,6 +149,11 @@ def get_tehran_tz():
 
 TEHRAN = get_tehran_tz()
 
+def shortcut_text(key):
+    """The text shown beside a menu entry ("" when that shortcut is switched off)."""
+    return f"Ctrl+Alt+{key}" if key else ""
+
+
 # ------------------------- Shamsi (Jalali) date -------------------------
 WEEKDAYS_FA = [            # datetime.weekday(): Monday = 0
     "دوشنبه", "سه\u200cشنبه", "چهارشنبه", "پنجشنبه", "جمعه", "شنبه", "یکشنبه",
@@ -2045,10 +2050,16 @@ class FloatingClock:
 
         # right-click -> Switch style / Digital design / Analog design / Exit ; Ctrl + click -> switch style
         menu = tk.Menu(r, tearoff=0)
-        menu.add_command(label="Switch style  |  تغییر حالت", command=self.toggle_mode)
-        menu.add_command(label="Calendar  |  تقویم", command=self.toggle_calendar)
-        menu.add_command(label="World clock  |  ساعت جهانی", command=self.toggle_world)
-        menu.add_command(label="Settings…  |  تنظیمات…", command=self.open_settings)
+        menu.add_command(label="Switch style  |  تغییر حالت", command=self.toggle_mode,
+                         accelerator=shortcut_text(TOGGLE_KEY))
+        menu.add_command(label="Next design  |  طرح بعدی", command=self.next_design,
+                         accelerator=shortcut_text(DESIGN_KEY))
+        menu.add_command(label="Calendar  |  تقویم", command=self.toggle_calendar,
+                         accelerator=shortcut_text(CALENDAR_KEY))
+        menu.add_command(label="World clock  |  ساعت جهانی", command=self.toggle_world,
+                         accelerator=shortcut_text(WORLD_KEY))
+        menu.add_command(label="Settings…  |  تنظیمات…", command=self.open_settings,
+                         accelerator=shortcut_text(SETTINGS_KEY))
         menu.add_command(label="Diagnostics…  |  عیب‌یابی…", command=lambda: show_diagnostics(self.root, self))
         ddesigns = tk.Menu(menu, tearoff=0)
         for key in DSTYLE_ORDER:
@@ -2062,6 +2073,9 @@ class FloatingClock:
         menu.add_cascade(label="Analog design  |  طرح ساعت", menu=designs)
         menu.add_separator()
         tmenu = tk.Menu(menu, tearoff=0)                 # timer
+        tmenu.add_command(label="Start / Cancel  |  شروع / لغو", command=self.hotkey_timer,
+                          accelerator=shortcut_text(TIMER_KEY))
+        tmenu.add_separator()
         for mins in (1, 3, 5, 10, 15, 20, 25, 30, 45, 60):
             tmenu.add_command(label=f"{mins} min  |  {fa_num(mins)} دقیقه",
                               command=lambda mm=mins: self.start_timer(mm * 60))
@@ -2075,9 +2089,9 @@ class FloatingClock:
         smenu.add_command(label="Stop  |  توقف", command=self.stop_session)
         menu.add_cascade(label="Stopwatch  |  کرنومتر", menu=smenu)
         pmenu = tk.Menu(menu, tearoff=0)                 # Pomodoro
-        pmenu.add_command(label="Start  |  شروع", command=self.start_pomodoro)
+        pmenu.add_command(label="Start  |  شروع", command=self.start_pomodoro, accelerator=shortcut_text(POMODORO_KEY))
         pmenu.add_command(label="Skip phase  |  رد کردن مرحله", command=self.skip_phase)
-        pmenu.add_command(label="Stop  |  توقف", command=self.stop_session)
+        pmenu.add_command(label="Stop  |  توقف", command=self.stop_session, accelerator=shortcut_text(POMODORO_KEY))
         menu.add_cascade(label="Pomodoro  |  پومودورو", menu=pmenu)
         menu.add_checkbutton(label="Eye-break reminder  |  یادآور استراحت چشم", variable=self.eye_var,
                              command=self.on_eye_toggle)
@@ -2754,10 +2768,15 @@ class FloatingClock:
                   (5, "Calendar  |  تقویم"), (6, "World clock  |  ساعت جهانی"), (7, "Pomodoro  |  پومودورو"), None,
                   (9, "Exit  |  خروج")]
 
+    def tray_items(self):
+        keys = {1: SETTINGS_KEY, 3: TOGGLE_KEY, 4: DESIGN_KEY, 5: CALENDAR_KEY, 6: WORLD_KEY, 7: POMODORO_KEY}
+        return [it if it is None or not keys.get(it[0]) else (it[0], f"{it[1]}\t{shortcut_text(keys[it[0]])}")
+                for it in self.TRAY_ITEMS]
+
     def apply_tray(self):
         """Create or remove the notification-area icon according to the TRAY_ICON setting (Windows only)."""
         if TRAY_ICON and self.tray is None and sys.platform == "win32":
-            self.tray = TrayIcon("ساعت شناور  |  Floating clock", find_icon(), self.TRAY_ITEMS)
+            self.tray = TrayIcon("ساعت شناور  |  Floating clock", find_icon(), self.tray_items())
         elif not TRAY_ICON and self.tray is not None:
             self.tray.stop()
             self.tray = None

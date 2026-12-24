@@ -1,6 +1,8 @@
 # Changelog
 
 ## 1.1.0
+* The right-click and tray menus show each entry's keyboard shortcut; new *Next design* and timer
+  *Start / Cancel* entries.
 * **Diagnostics:** Settings → About → Diagnostics, the menu entry, or `--diagnose` show a report on fonts, tray icon,
   wallpaper colours, full-screen detection, autostart and every design - made to be pasted into bug reports.
 * A log file (`%APPDATA%\TehranFloatingClock_log.txt`) now records errors that used to be swallowed silently
