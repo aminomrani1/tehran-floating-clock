@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1.0
+* **Diagnostics:** Settings → About → Diagnostics, the menu entry, or `--diagnose` show a report on fonts, tray icon,
+  wallpaper colours, full-screen detection, autostart and every design - made to be pasted into bug reports.
+* A log file (`%APPDATA%\TehranFloatingClock_log.txt`) now records errors that used to be swallowed silently
+  (tray icon, drawing fallbacks, wallpaper reading, window callbacks, a crash at start).
+
 ## 1.0.0
 First public release.
 

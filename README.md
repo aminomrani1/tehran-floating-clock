@@ -2,32 +2,41 @@
 
 [فارسی](README.fa.md)
 
-A small, always-on-top desktop clock for Windows with Tehran time, the **Persian (Shamsi) date**, official **holidays**,
-a mini **calendar**, **timers**, a **world clock** and **14 designs** — written in a single Python file that needs
-nothing but the standard library (Tkinter). Everything on the clock is drawn anti-aliased by the program itself.
+![Windows](https://img.shields.io/badge/platform-Windows-0078D6) ![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-3776AB) ![No dependencies](https://img.shields.io/badge/dependencies-none-2ea44f) ![MIT](https://img.shields.io/badge/license-MIT-blue)
 
-![Round designs](docs/designs-round.png)
-![Digital designs](docs/designs-digital.png)
+**Tehran time and the Persian (Shamsi) date, always on top of your Windows desktop.** Holidays, a mini calendar, timers,
+a world clock and 14 designs, all in one Python file that uses only the standard library.
 
-![The Flip design folds its tiles](docs/flip.gif)
+![Tehran Floating Clock: round and digital designs](docs/social-preview.png)
 
-*(Preview pictures: the real clock uses Segoe UI for the time of the text-based designs; the Persian text is drawn in the bundled Shabnam font.)*
+**[Download FloatingClock.exe](../../releases/latest)** · [Run from source](#install) · [Controls](#using-it) · [Privacy](#privacy)
 
 ## Features
 
-* **Two styles, seven designs each** — digital: Midnight, Aurora, Paper, LED, Neon, Flip (tiles really fold over),
-  Wallpaper; round: Midnight, Swiss, Royal, Emerald, Diver, Classic, Wallpaper. Smooth, sweeping second hand.
-* **Persian date** with the weekday, in the Shabnam font; the clock hops to another corner when the mouse comes near
-  (hold **Ctrl** to keep it still, or switch that off in Settings).
-* **Fridays and official holidays** are marked (red dot, red date line, the occasion's name now and then).
-* **Mini Shamsi calendar** — month grid with holidays, Gregorian date and occasion of the day you point at.
-* **Timer, stopwatch, Pomodoro** (progress bar / ring on the clock, chime, pop-up message) and an
-  **eye-break reminder** (20 seconds every 20 minutes by default).
-* **World clock** — 38 cities with their daylight-saving rules; optional peek on the date line.
-* **Automatic designs** by time of day (e.g. light by day, dark in the evening, neon at night; follows sunrise/sunset in Tehran)
-  and **Wallpaper designs** that take their accent colour from your desktop wallpaper.
-* **Settings window**, **tray icon**, **start with Windows** (on by default, switchable), **hides itself in full-screen** videos/games,
-  per-monitor DPI aware.
+* **Persian date** with the weekday, drawn in the bundled Shabnam font.
+* **Holidays:** Fridays and official holidays get a red dot and a red date line, with the occasion's name now and then.
+* **Mini Shamsi calendar** with holidays, plus the Gregorian date and occasion of the day you point at.
+* **Stays out of your way:** hops to another corner when the mouse comes near (hold **Ctrl** to keep it still, or turn
+  this off), and hides during full-screen videos, games and slideshows.
+* **Timer, stopwatch, Pomodoro** (progress on the clock, chime, pop-up) and an optional **20-20 eye-break reminder**.
+* **World clock:** 38 cities with their daylight-saving rules.
+* **14 designs**, switchable by hand or automatically by time of day; *Wallpaper* designs take their accent colour
+  from your desktop picture.
+* **Settings window**, **tray icon**, **start with Windows** (on by default, switchable), per-monitor DPI aware.
+
+## Designs
+
+**Round:** Midnight, Swiss, Royal, Emerald, Diver, Classic, Wallpaper
+
+![The seven round designs](docs/designs-round.png)
+
+**Digital:** Midnight, Aurora, Paper, LED, Neon, Flip, Wallpaper
+
+![The seven digital designs](docs/designs-digital.png)
+
+![The Flip design folds its tiles](docs/flip.gif)
+
+*(Preview pictures: the real clock uses Segoe UI for the time of the text-based designs.)*
 
 ## Install
 
@@ -67,8 +76,22 @@ automatic-design schedule, your own holidays …) — or use the Settings window
 
 * Fixed Shamsi holidays (Nowruz, 12–13 Farvardin, 14–15 Khordad, 22 Bahman, 29 Esfand) are always right.
 * The **lunar (Hijri) holidays move every year**. The program contains the dates of the official calendar for
-  **1405 and 1406**; for later years it *estimates* them (they can be a day off) until you add the official dates —
+  **1405 and 1406**. A government announcement or the sighting of the moon can still move a day.
+  For later years it *estimates* them (they can be a day off) until you add the official dates —
   see `OFFICIAL_LUNAR` in the script and [CONTRIBUTING](CONTRIBUTING.md). `EXTRA_HOLIDAYS` adds your own days.
+
+## Privacy
+
+The clock makes **no network connections** and collects nothing. It keeps small settings and log files named
+`TehranFloatingClock_*` in `%APPDATA%` and, unless you switch it off, adds itself to Windows startup.
+To remove it: untick *Start with Windows*, exit, then delete the program and those files.
+
+## Troubleshooting
+
+Something does not work (no tray icon, wrong colours, a missing font …)? Open **Settings → About → Diagnostics**
+(or right-click menu → *Diagnostics…*, or run `FloatingClock.exe --diagnose` / `python floating_clock.pyw --diagnose`).
+It checks the fonts, the tray icon, wallpaper colours, full-screen detection, autostart and every design and shows a
+report you can copy into a bug report. Errors are also written to `%APPDATA%\TehranFloatingClock_log.txt`.
 
 ## Build the .exe
 
@@ -77,7 +100,7 @@ build_exe.bat            single file  →  FloatingClock.exe
 build_exe.bat folder     a folder (starts faster, fewer antivirus complaints)
 ```
 It installs PyInstaller (needs Python 3 on that computer, once) and bundles the Shabnam font and the icon.
-Pushing a tag such as `v1.0.0` to GitHub also builds the exe automatically and attaches it to a Release
+Pushing a tag such as `v1.1.0` to GitHub also builds the exe automatically and attaches it to a Release
 (`.github/workflows/build-exe.yml`).
 
 ## Tests
@@ -93,6 +116,10 @@ database, sunrise/sunset, wallpaper colours and every design's renderer.
 Developed and checked in a headless Linux environment. The Windows-specific parts — tray icon, wallpaper colours (GDI+),
 full-screen detection, registry autostart — follow the Win32 documentation but need real-world testing:
 please open an issue with your Windows version if something misbehaves.
+
+## Contributing
+
+Bug reports and pull requests are welcome, especially next year's holiday dates: see [CONTRIBUTING](CONTRIBUTING.md).
 
 ## Credits and licence
 

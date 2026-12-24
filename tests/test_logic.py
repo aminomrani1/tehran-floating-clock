@@ -188,6 +188,32 @@ class RenderingTests(unittest.TestCase):
             self.assertTrue(any(any(r) for r in rows), ch)
 
 
+class DiagnosticsTests(unittest.TestCase):
+    def test_log_file_keeps_quiet_about_repeats(self):
+        clock._LOG_SEEN.clear()
+        clock.log("same message")
+        clock.log("same message")
+        clock.log("another message")
+        text = open(clock.LOG_FILE, encoding="utf-8").read()
+        self.assertEqual(text.count("same message"), 1)
+        self.assertIn("another message", text)
+        try:
+            1 / 0
+        except ZeroDivisionError:
+            clock.log_exc("a test")
+        self.assertIn("ZeroDivisionError", clock.log_tail(1)[0])
+
+    def test_report(self):
+        items = clock.run_diagnostics(root=None, tray_test=False, render_test=True)
+        report = clock.format_report(items)
+        self.assertTrue(report.startswith("Floating Tehran Clock " + clock.VERSION))
+        names = [name for _, name, _ in items]
+        for wanted in ("Program", "Fonts", "Time and calendar", "Wallpaper colours", "Drawing the designs"):
+            self.assertIn(wanted, names)
+        self.assertTrue(all(status in ("OK", "WARN", "FAIL", "INFO") for status, _, _ in items))
+        self.assertEqual({n: s for s, n, _ in items}["Drawing the designs"], "OK")     # every design must draw
+
+
 class StateTests(unittest.TestCase):
     def test_defaults_and_round_trip(self):
         st = clock.load_state()

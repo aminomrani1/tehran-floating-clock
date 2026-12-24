@@ -10,4 +10,5 @@
 * **Designs** are plain dictionaries (`STYLES` for the round clock, `DSTYLES` for the digital one): copy one and
   change colours, sizes and hand shapes.
 * Windows-only parts (tray icon, wallpaper colours through GDI+, full-screen detection, registry autostart) cannot be
-  exercised by the headless tests — bug reports with your Windows version are very welcome.
+  exercised by the headless tests — bug reports with your Windows version are very welcome
+  (please paste the report of `--diagnose`).

@@ -12,9 +12,9 @@ Floating Tehran Clock  (Windows)  -  MIT licence, see LICENSE
   Switch with:  Ctrl + left-click on the clock,  or  Ctrl + Alt + C (works anywhere),
   or right-click -> Switch style.  The last style is remembered.
   (the round clock is drawn anti-aliased, with a smoothly sweeping second hand)
-- Six designs for each style (the chosen ones are remembered)
-    digital: Midnight, Aurora, Paper, LED, Neon, Flip
-    analog : Midnight, Swiss, Royal, Emerald, Diver, Classic
+- Seven designs for each style (the chosen ones are remembered)
+    digital: Midnight, Aurora, Paper, LED, Neon, Flip, Wallpaper
+    analog : Midnight, Swiss, Royal, Emerald, Diver, Classic, Wallpaper
   Next design of the style you are looking at:  Ctrl + Alt + V (works anywhere)  or
   Ctrl + Shift + click on the clock.  Or pick one: right-click -> Digital / Analog design.
 - "Wallpaper" design (digital and round): its colours are taken from your desktop wallpaper and
@@ -39,6 +39,7 @@ Floating Tehran Clock  (Windows)  -  MIT licence, see LICENSE
 Run:         double-click this file (or: pythonw floating_clock.pyw)
 Autostart:   on by default (it adds itself to Windows startup the first time it runs);
              switch it off: right-click -> "Start with Windows", or in Settings
+Trouble:     floating_clock.pyw --diagnose  (a report to copy into a bug report; the log is in %APPDATA%)
 Single .exe: run build_exe.bat  (needs Python once, to build; the .exe then runs anywhere)
 """
 import base64
@@ -49,10 +50,12 @@ import ctypes.wintypes
 import json
 import math
 import os
+import platform
 import queue
 import sys
 import threading
 import time
+import traceback
 import zlib
 import tkinter as tk
 from datetime import datetime, timedelta, timezone
@@ -92,7 +95,7 @@ TOAST_SECONDS = 10         # how long a pop-up message stays (click it to close 
 SESSION_DATE_PEEK = True   # while a timer runs, show the date 3 seconds out of every 10
 START_WITH_WINDOWS = True  # the first time it runs, add itself to Windows startup (the "Start with Windows"
                            # tick in the menu / Settings then decides; unticking it is remembered)
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 FLEE_ON_HOVER = True       # the clock hops to the next corner when the mouse comes near (Ctrl holds it still)
 TRAY_ICON = True           # an icon in the notification area (near the Windows clock) with a menu
 WORLD_CLOCKS = ["dubai", "istanbul", "london", "new_york"]   # cities of the world clock (keys of CITIES below)
@@ -271,18 +274,71 @@ def resource_dirs():
     return out
 
 
+LOG_FILE = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "TehranFloatingClock_log.txt")
+_LOG_SEEN = {}
+
+
+def log(msg):
+    """Add a line to the log file (%APPDATA%\\TehranFloatingClock_log.txt); the same line is not repeated within a minute."""
+    now = time.monotonic()
+    if now - _LOG_SEEN.get(msg, -999.0) < 60:
+        return
+    _LOG_SEEN[msg] = now
+    try:
+        if os.path.exists(LOG_FILE) and os.path.getsize(LOG_FILE) > 200000:        # keep it small: drop the older half
+            with open(LOG_FILE, "rb") as f:
+                f.seek(-100000, 2)
+                tail = f.read()
+            with open(LOG_FILE, "wb") as f:
+                f.write(tail[tail.find(b"\n") + 1:])
+        with open(LOG_FILE, "a", encoding="utf-8") as f:
+            f.write(f"{datetime.now():%Y-%m-%d %H:%M:%S}  {msg}\n")
+    except Exception:
+        pass
+
+
+def log_exc(where):
+    """Log the exception that is being handled right now."""
+    log(f"{where}: " + traceback.format_exc().strip().replace("\n", " | ")[:1500])
+
+
+def log_tail(n=12):
+    try:
+        with open(LOG_FILE, encoding="utf-8", errors="replace") as f:
+            return f.read().splitlines()[-n:]
+    except Exception:
+        return []
+
+
+FONT_LOAD = []                     # (file, number of fonts Windows loaded from it) - see the diagnostics
+
+
 def load_local_fonts():
     """Load Shabnam*.ttf files found in resource_dirs() (for this program only,
     nothing is installed in Windows)."""
     loaded = set()
+    del FONT_LOAD[:]
     for folder in resource_dirs():
         try:
             for name in os.listdir(folder):
                 if name.lower().startswith("shabnam") and name.lower().endswith(".ttf") and name.lower() not in loaded:
                     loaded.add(name.lower())
-                    ctypes.windll.gdi32.AddFontResourceExW(os.path.join(folder, name), 0x10, 0)  # FR_PRIVATE
+                    path = os.path.join(folder, name)
+                    count = ctypes.windll.gdi32.AddFontResourceExW(path, 0x10, 0)   # FR_PRIVATE
+                    FONT_LOAD.append((path, count))
+                    if not count:
+                        log(f"font: Windows refused {path}")
         except Exception:
-            pass
+            log_exc("font loading")
+
+
+def find_icon():
+    """Path of clock_dark.ico (next to the program, in assets\\ or inside the .exe), or None."""
+    for d in resource_dirs():
+        p = os.path.join(d, "clock_dark.ico")
+        if os.path.exists(p):
+            return p
+    return None
 
 
 def make_sub_font(size=None):
@@ -746,7 +802,7 @@ def set_override(name, val):
         with open(SETTINGS_FILE, "w", encoding="utf-8") as f:
             json.dump(data, f, ensure_ascii=False, indent=1)
     except Exception:
-        pass
+        log_exc("saving settings")
     return val
 
 
@@ -841,6 +897,8 @@ class TrayIcon:
         self.tooltip, self.icon_path, self.items = tooltip, icon_path, items   # items: (number, text) or None
         self.queue = queue.Queue()
         self.hwnd = None
+        self.events = []                         # what happened, for the diagnostics
+        self.ready = threading.Event()           # set when the icon was added (or failed)
         self.thread = threading.Thread(target=self._run, daemon=True)
         self.thread.start()
 
@@ -926,23 +984,33 @@ class TrayIcon:
             hinst = k32.GetModuleHandleW(None)
             wc = WNDCLASS()
             wc.lpfnWndProc, wc.hInstance, wc.lpszClassName = proc, hinst, "TehranFloatingClockTray"
-            u32.RegisterClassW(ctypes.byref(wc))
+            atom = u32.RegisterClassW(ctypes.byref(wc))
+            self.events.append(f"window class registered ({'ok' if atom else 'failed'})")
             self.hwnd = u32.CreateWindowExW(0, "TehranFloatingClockTray", "Floating Clock", 0, 0, 0, 0, 0,
                                             None, None, hinst, None)
+            self.events.append(f"message window {'created' if self.hwnd else 'NOT created'}")
             icon = None
             if self.icon_path and os.path.exists(self.icon_path):
                 icon = u32.LoadImageW(None, self.icon_path, 1, 16, 16, 0x10)         # IMAGE_ICON, from file
+            self.events.append(f"icon file {'loaded' if icon else 'not loaded'} ({self.icon_path or 'no file found'})")
             if not icon:
                 icon = u32.LoadIconW(None, ctypes.c_void_p(32512))                   # the stock application icon
             nid.cbSize, nid.hWnd, nid.uID, nid.uFlags = ctypes.sizeof(nid), self.hwnd, 1, 1 | 2 | 4
             nid.uCallbackMessage, nid.hIcon, nid.szTip = self.WM_TRAY, icon, self.tooltip[:127]
-            sh.Shell_NotifyIconW(0, ctypes.byref(nid))                               # NIM_ADD
+            added = sh.Shell_NotifyIconW(0, ctypes.byref(nid))                       # NIM_ADD
+            self.events.append(f"icon added to the notification area: {'yes' if added else 'NO (Shell_NotifyIconW returned 0)'}")
+            if not added:
+                log("tray: Shell_NotifyIconW(NIM_ADD) returned 0")
+            self.ready.set()
             msg = _MSG()
             while u32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
                 u32.TranslateMessage(ctypes.byref(msg))
                 u32.DispatchMessageW(ctypes.byref(msg))
-        except Exception:
-            pass                                                                     # no tray icon, the clock still works
+        except Exception as e:                                                       # no tray icon, the clock still works
+            self.events.append(f"FAILED: {type(e).__name__}: {e}")
+            log_exc("tray icon")
+        finally:
+            self.ready.set()
 
 
 def work_area(root):
@@ -1932,6 +2000,7 @@ class FloatingClock:
     def __init__(self):
         load_overrides()                       # values saved by the Settings window
         self.root = r = tk.Tk()
+        r.report_callback_exception = self.on_callback_error
         r.title("Tehran Clock")
         r.overrideredirect(True)
         r.attributes("-topmost", True)
@@ -1965,7 +2034,7 @@ class FloatingClock:
                 if not startup_enabled():
                     install_startup()
             except Exception:                                   # not Windows / no permission: just skip
-                pass
+                log_exc("first-run autostart")
             self.save()
         self.startup_var = tk.BooleanVar(value=startup_enabled())
         self.auto_var = tk.BooleanVar(value=self.auto_on)
@@ -1980,6 +2049,7 @@ class FloatingClock:
         menu.add_command(label="Calendar  |  تقویم", command=self.toggle_calendar)
         menu.add_command(label="World clock  |  ساعت جهانی", command=self.toggle_world)
         menu.add_command(label="Settings…  |  تنظیمات…", command=self.open_settings)
+        menu.add_command(label="Diagnostics…  |  عیب‌یابی…", command=lambda: show_diagnostics(self.root, self))
         ddesigns = tk.Menu(menu, tearoff=0)
         for key in DSTYLE_ORDER:
             ddesigns.add_radiobutton(label=DSTYLES[key]["title"], value=key, variable=self.ddesign_var,
@@ -2066,6 +2136,10 @@ class FloatingClock:
         self.session_tick()
         self.apply_tray()
 
+    def on_callback_error(self, exc, val, tb):
+        log("error in a window callback: " + "".join(traceback.format_exception(exc, val, tb)).strip()
+            .replace("\n", " | ")[:1500])
+
     def save(self):
         save_state(dict(mode=self.mode, design=self.design, ddesign=self.ddesign, hide_fs=self.hide_fs,
                         timer_sec=self.last_timer_sec, eye=self.eye_on, holidays=self.hol_on, auto=self.auto_on,
@@ -2086,6 +2160,7 @@ class FloatingClock:
         try:
             self._build_digital(st, raster=self.allow_raster)
         except Exception:  # a drawing problem: plain canvas panel + text instead
+            log_exc(f"digital design {self.ddesign}")
             self.canvas.delete("all")
             self._build_digital(DSTYLES["midnight"], raster=False)
 
@@ -2212,6 +2287,7 @@ class FloatingClock:
                 c.create_image(0, 0, anchor="nw", image=self.photo)
                 self.raster = True
             except Exception:
+                log_exc(f"round design {self.design}")
                 c.delete("all")
         if not self.raster:  # plain canvas lines (jagged edges) - only if the above ever fails
             self.build_analog_canvas()
@@ -2564,7 +2640,7 @@ class FloatingClock:
                                         f"{fa_num(EYE_BREAK_SECONDS)} ثانیه به نقطه‌ای دور نگاه کنید.",
                                         seconds=EYE_BREAK_SECONDS, accent="#5fd6c8", chime="eye")
         except Exception:
-            pass
+            log_exc("timers")
         self.root.after(200, self.session_tick)
 
     # ---------- custom timer length ----------
@@ -2681,9 +2757,7 @@ class FloatingClock:
     def apply_tray(self):
         """Create or remove the notification-area icon according to the TRAY_ICON setting (Windows only)."""
         if TRAY_ICON and self.tray is None and sys.platform == "win32":
-            icon = next((os.path.join(d, "clock_dark.ico") for d in resource_dirs()
-                         if os.path.exists(os.path.join(d, "clock_dark.ico"))), None)
-            self.tray = TrayIcon("ساعت شناور  |  Floating clock", icon, self.TRAY_ITEMS)
+            self.tray = TrayIcon("ساعت شناور  |  Floating clock", find_icon(), self.TRAY_ITEMS)
         elif not TRAY_ICON and self.tray is not None:
             self.tray.stop()
             self.tray = None
@@ -2884,6 +2958,8 @@ class FloatingClock:
                  f"{TIMER_KEY}: تایمر      {POMODORO_KEY}: پومودورو\n\n"
                  "فونت شبنم، با مجوز SIL Open Font License")
         ttk.Label(p5, text=about, font=lf, justify="right", anchor="e").grid(row=0, column=0, sticky="e")
+        ttk.Button(p5, text="گزارش عیب‌یابی…", command=lambda: show_diagnostics(win, self)).grid(
+            row=1, column=0, sticky="e", pady=(10, 0))
 
         def reset():
             reset_overrides()
@@ -3388,6 +3464,8 @@ class FloatingClock:
             return
         self.wp_sig = sig
         px = wallpaper_pixels(sig[0]) if sig else None
+        if sig and not px:
+            log(f"wallpaper: GDI+ could not read {sig[0]} - using the default colours")
         pal = palette_from_pixels(px) if px else dict(DEFAULT_PALETTE)
         if pal == self.wp_pal:
             return
@@ -3412,6 +3490,7 @@ class FloatingClock:
             else:
                 uninstall_startup()
         except Exception:                                  # not possible here: show the real state again
+            log_exc("start with Windows")
             self.startup_var.set(startup_enabled())
 
     def on_hide_toggle(self):
@@ -3448,6 +3527,7 @@ class FloatingClock:
             try:
                 self.update_face(now)
             except Exception:
+                log_exc("drawing the clock")
                 if (self.mode == "analog" and self.raster) or (self.mode == "digital" and self.dkind != "text"):
                     self.allow_raster = False               # drawing problem: use plain canvas drawing
                     self.build()
@@ -3536,6 +3616,279 @@ def uninstall_startup():
     _remove_old_vbs()
 
 
+# ------------------------- diagnostics -------------------------
+def _selftest_designs(k=0.7):
+    """Draw every design once (small); returns a list of 'design: error' texts."""
+    bad = []
+    d = int(round(ANALOG_SIZE * k))
+    for name in STYLE_ORDER:
+        try:
+            base = render_face(d, k, STYLES[name])
+            render_hands(base, d, k, STYLES[name], 305, 58, 216, True)
+        except Exception as e:
+            bad.append(f"round/{name}: {type(e).__name__}: {e}")
+    w, h = 220, 110
+    for name in DSTYLE_ORDER:
+        st = DSTYLES[name]
+        try:
+            if st["kind"] == "seg":
+                SegmentFace(w, h, k, st, 6, 14).frame("101936")
+            elif st["kind"] == "flip":
+                tiles = [(10 + i * 34, 12, 10 + i * 34 + 30, 12 + 44) for i in range(6)]
+                f = FlipFace(w + 20, h, k, st, tiles, [], int(round(30 * k)))
+                f.frame("100935", "100936", 3, 8)
+            else:
+                render_panel(w, h, k, st["panel"])
+        except Exception as e:
+            bad.append(f"digital/{name}: {type(e).__name__}: {e}")
+    return bad
+
+
+def run_diagnostics(app=None, root=None, tray_test=True, render_test=True):
+    """Collect what is needed to find out why something does not work.
+    Returns [(status, check, detail), ...]; status is OK, WARN, FAIL or INFO."""
+    items = []
+    win = sys.platform == "win32"
+
+    def step(name, fn):
+        try:
+            res = fn()
+            if isinstance(res, tuple):
+                items.append((res[0], name, res[1]))
+            elif res is not None:
+                items.append(("INFO", name, str(res)))
+        except Exception as e:
+            items.append(("FAIL", name, f"{type(e).__name__}: {e}"))
+            log_exc(f"diagnostics: {name}")
+
+    def program():
+        how = f"exe {sys.executable}" if getattr(sys, "frozen", False) else \
+            f"script {os.path.abspath(__file__)} (Python {platform.python_version()})"
+        return "INFO", f"version {VERSION} - {how}"
+
+    def system():
+        return "INFO", f"{platform.platform()} - {platform.machine()} - {ctypes.sizeof(ctypes.c_void_p) * 8}-bit"
+
+    def folder():
+        d = os.path.dirname(MODE_FILE)
+        probe = os.path.join(d, "_probe.tmp")
+        with open(probe, "w") as f:
+            f.write("x")
+        os.remove(probe)
+        have = lambda p: f"{os.path.getsize(p)} bytes" if os.path.exists(p) else "none yet"
+        return "OK", f"{d} is writable | settings file: {have(SETTINGS_FILE)} | state file: {have(MODE_FILE)} | log: {have(LOG_FILE)}"
+
+    def fonts():
+        found = []
+        for d in resource_dirs():
+            try:
+                found += [os.path.join(d, n) for n in sorted(os.listdir(d))
+                          if n.lower().startswith("shabnam") and n.lower().endswith(".ttf")]
+            except OSError:
+                pass
+        if not found:
+            return "FAIL", "Shabnam.ttf not found in: " + ", ".join(resource_dirs())
+        parts = ["found " + ", ".join(found)]
+        status = "OK"
+        if win:
+            if not FONT_LOAD:
+                load_local_fonts()
+            refused = [p for p, c in FONT_LOAD if not c]
+            parts.append(f"Windows loaded {sum(1 for _, c in FONT_LOAD if c)} of {len(FONT_LOAD)}")
+            if refused:
+                status = "FAIL"
+        if root is not None:
+            fams = {f.lower() for f in tkfont.families(root)}
+            if "shabnam" in fams:
+                parts.append("Tk can use the font 'Shabnam'")
+            else:
+                status = "WARN" if status == "OK" else status
+                parts.append("Tk does NOT see the font 'Shabnam' (the date line falls back to Segoe UI)")
+            parts.append("other fonts: " + ", ".join(f"{n}={'yes' if n.lower() in fams else 'no'}" for n in
+                                                    ("Segoe UI", "Segoe UI Semibold", "Segoe UI Light", "Bahnschrift")))
+        return status, " | ".join(parts)
+
+    def display():
+        if root is None:
+            return "INFO", "no window available"
+        left, top, right, bottom = work_area(root)
+        text = [f"Tk {root.tk.call('info', 'patchlevel')}", f"screen {root.winfo_screenwidth()}x{root.winfo_screenheight()}",
+                f"work area {right - left}x{bottom - top}", f"display scaling {root.winfo_fpixels('1i') / 96.0:.2f}"]
+        if win:
+            text.append(f"monitors {ctypes.windll.user32.GetSystemMetrics(80)}")
+        return "INFO", " | ".join(text)
+
+    def timeinfo():
+        now = datetime.now(TEHRAN)
+        jy, jm, jd = gregorian_to_jalali(now.year, now.month, now.day)
+        zone = type(TEHRAN).__name__
+        info = day_info(now)
+        return "INFO", (f"{now:%Y-%m-%d %H:%M:%S} Tehran ({zone}) = {fa_num(jd)} {MONTHS_FA[jm - 1]} {fa_num(jy)}"
+                        f" | Friday/holiday: {info['off']} {info['names']}")
+
+    def wallpaper():
+        if not win:
+            return "INFO", "skipped (not Windows)"
+        sig = wallpaper_signature()
+        if not sig:
+            return "WARN", "no wallpaper picture file (solid colour?) - the Wallpaper design uses its default colours"
+        t0 = time.perf_counter()
+        px = wallpaper_pixels(sig[0])
+        ms = (time.perf_counter() - t0) * 1000
+        if not px:
+            return "FAIL", f"{sig[0]} - GDI+ could not read it"
+        pal = palette_from_pixels(px)
+        note = " (the picture is grey/dull: default colours)" if pal == DEFAULT_PALETTE else ""
+        return "OK", f"{sig[0]} - {len(px)} samples in {ms:.0f} ms - accent colour {pal['accent']}{note}"
+
+    def fullscreen():
+        if not win:
+            return "INFO", "skipped (not Windows)"
+        state = ctypes.c_int(0)
+        hr = ctypes.windll.shell32.SHQueryUserNotificationState(ctypes.byref(state))
+        if hr != 0:
+            return "FAIL", f"SHQueryUserNotificationState returned {hr & 0xffffffff:#x}"
+        names = {1: "not present (screen saver / locked)", 2: "busy (a full-screen app is running)",
+                 3: "Direct3D full screen", 4: "presentation mode", 5: "normal", 6: "quiet time", 7: "app running"}
+        return "OK", f"state {state.value} = {names.get(state.value, 'unknown')} (hidden = {state.value in (2, 3, 4)})"
+
+    def startup():
+        if not win:
+            return "INFO", "skipped (not Windows)"
+        import winreg
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as k:
+                cmd = winreg.QueryValueEx(k, RUN_NAME)[0]
+        except OSError:
+            return "INFO", "not registered (Start with Windows is off)"
+        target = cmd.strip().strip('"').split('" "')[0]
+        if not os.path.exists(target):
+            return "WARN", f"registered, but the program is not at {target} any more - switch it off and on again"
+        return "OK", f"registered: {cmd}"
+
+    def tray():
+        if not win:
+            return "INFO", "skipped (not Windows)"
+        t = getattr(app, "tray", None)
+        own = False
+        if t is None:
+            if app is not None:
+                return "INFO", "the tray icon is switched off in Settings"
+            if not tray_test:
+                return "INFO", "not tested"
+            t, own = TrayIcon("diagnostics", find_icon(), []), True
+        t.ready.wait(2.5)
+        good = bool(t.hwnd) and any(e.startswith("icon added") and "yes" in e for e in t.events)
+        text = "; ".join(t.events) or "no events"
+        if own:
+            t.stop()
+        return ("OK" if good else "FAIL"), text
+
+    def keys_sound():
+        if not win:
+            return "INFO", "skipped (not Windows)"
+        import winsound  # noqa: F401
+        ctypes.windll.user32.GetAsyncKeyState(0x11)
+        return "OK", "keyboard shortcuts (GetAsyncKeyState) and the chime (winsound) are available"
+
+    def rendering():
+        t0 = time.perf_counter()
+        bad = _selftest_designs()
+        dt = time.perf_counter() - t0
+        if bad:
+            return "FAIL", "; ".join(bad)
+        return "OK", f"all {len(STYLE_ORDER)} round and {len(DSTYLE_ORDER)} digital designs draw fine ({dt:.1f} s)"
+
+    def state():
+        def lines(p):
+            try:
+                with open(p, encoding="utf-8") as f:
+                    return " ".join(f.read().split())
+            except OSError:
+                return "(none)"
+        return "INFO", f"state: {lines(MODE_FILE)} | settings: {lines(SETTINGS_FILE)}"
+
+    def logtail():
+        tail = log_tail(12)
+        return ("INFO", "(empty)") if not tail else ("INFO", "\n      " + "\n      ".join(tail))
+
+    for name, fn in (("Program", program), ("System", system), ("Settings folder", folder), ("Fonts", fonts),
+                     ("Display", display), ("Time and calendar", timeinfo), ("Wallpaper colours", wallpaper),
+                     ("Full-screen detection", fullscreen), ("Start with Windows", startup), ("Tray icon", tray),
+                     ("Shortcuts and sound", keys_sound), ("Saved settings", state)):
+        step(name, fn)
+    if render_test:
+        step("Drawing the designs", rendering)
+    step("Log file (last lines)", logtail)
+    return items
+
+
+def format_report(items):
+    bad = sum(1 for st, _, _ in items if st == "FAIL")
+    warn = sum(1 for st, _, _ in items if st == "WARN")
+    lines = [f"Floating Tehran Clock {VERSION} - diagnostics ({datetime.now():%Y-%m-%d %H:%M})",
+             f"Summary: {bad} problem(s), {warn} warning(s)", ""]
+    lines += [f"[{st:<4}] {name}: {detail}" for st, name, detail in items]
+    return "\n".join(lines)
+
+
+def show_diagnostics(parent=None, app=None):
+    """A window with the diagnostics report and buttons to copy / save it."""
+    own = parent is None
+    win = tk.Tk() if own else tk.Toplevel(parent)
+    win.title("عیب‌یابی  |  Diagnostics")
+    fam = "Segoe UI"
+    head = tk.Label(win, justify="right", anchor="e", font=(fam, 10),
+                    text="اگر چیزی درست کار نمی‌کند، این گزارش را کپی کنید و در بخش Issues گیت‌هاب بفرستید.\n"
+                         "(گزارش فقط اطلاعات فنی دارد: نسخه‌ی ویندوز، فونت‌ها، مسیر والپیپر و وضعیت امکانات.)")
+    head.pack(fill="x", padx=12, pady=(10, 4))
+    box = tk.Frame(win)
+    box.pack(fill="both", expand=True, padx=12)
+    text = tk.Text(box, width=110, height=26, wrap="word", font=("Consolas", 9))
+    bar = tk.Scrollbar(box, command=text.yview)
+    text.configure(yscrollcommand=bar.set)
+    bar.pack(side="right", fill="y")
+    text.pack(side="left", fill="both", expand=True)
+    text.insert("1.0", "Collecting information ...")
+    win.update()
+    report = format_report(run_diagnostics(app=app, root=win, tray_test=own))
+    text.delete("1.0", "end")
+    text.insert("1.0", report)
+    status = tk.Label(win, anchor="w", font=(fam, 9))
+    status.pack(fill="x", padx=12, pady=(4, 0))
+
+    def copy():
+        win.clipboard_clear()
+        win.clipboard_append(report)
+        status.config(text="Copied to the clipboard.")
+
+    def save():
+        path = os.path.join(os.path.dirname(LOG_FILE), "TehranFloatingClock_diagnostics.txt")
+        try:
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(report + "\n")
+            status.config(text=f"Saved: {path}")
+        except OSError as e:
+            status.config(text=f"Could not save: {e}")
+
+    def open_folder():
+        try:
+            os.startfile(os.path.dirname(LOG_FILE))
+        except Exception:
+            status.config(text=os.path.dirname(LOG_FILE))
+
+    row = tk.Frame(win)
+    row.pack(fill="x", padx=12, pady=10)
+    tk.Button(row, text="کپی گزارش", width=14, command=copy).pack(side="left", padx=(0, 6))
+    tk.Button(row, text="ذخیره در فایل", width=14, command=save).pack(side="left", padx=6)
+    tk.Button(row, text="باز کردن پوشه‌ی لاگ", width=18, command=open_folder).pack(side="left", padx=6)
+    tk.Button(row, text="بستن", width=10, command=win.destroy).pack(side="right")
+    win.bind("<Escape>", lambda e: win.destroy())
+    if own:
+        win.mainloop()
+    return win
+
+
 def main():
     if "--version" in sys.argv:
         notify(f"Floating Tehran Clock {VERSION}")
@@ -3548,10 +3901,18 @@ def main():
         uninstall_startup()
         notify("Removed from startup.")
         return
+    if "--diagnose" in sys.argv:
+        load_local_fonts()
+        show_diagnostics()
+        return
     if not acquire_single_instance():
         return
     load_local_fonts()
-    FloatingClock().run()
+    try:
+        FloatingClock().run()
+    except Exception:
+        log_exc("the clock stopped")
+        notify(f"The clock stopped because of an error.\nDetails: {LOG_FILE}")
 
 
 if __name__ == "__main__":
